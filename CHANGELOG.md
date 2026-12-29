@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased - Ideas from VEED open-edit
+- `tools/render_parts.mjs`: films are kept in 4 s parts, a change renders only the parts it touches; `--from/--to` patches. `footage.py finish` uses it.
+- `src/TextRecord.tsx` + `tools/text_record.py`: the render records its own on-screen text; `text_check.py` reads that before any OCR and
+  now works on Windows and Linux (record, else tesseract); it exits 2 when nothing could be read and `footage.py finish` says so.
+- `tools/caption_place.py`: captions of a footage edit stay off faces, one height per shot. `tools/get_models.py` installs the face model.
+- `tools/speech_probe.py`: cut edges move into the pause measured in the sound; edges inside the voice are reported.
+- Fixed: a clip without sound broke `transcribe` and `render`; `finish` could not start on Windows (`npx`) or on machines with under 4 cores.
+
 ## Unreleased - Intent card
 - `vidbucks-intent` skill and `tools/intent.py`: one short sentence -> a plan with the origin of every value -> one approval -> a build that
   does not stop. Invented quotes, ignored standing wishes, guessed spending and more than one question are refused.

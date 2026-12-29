@@ -434,3 +434,9 @@ Reference videos ARE downloaded for measurement since 2026-11-22 (user decision,
 - Instead of a multi-round self-critique loop, every render leaves a measured round on the film card and the film's fate labels it; lessons need >= 3 films and must beat the overall approval rate by 10 points (a style every film used is no lesson).
 - One fix round only, cheapest first (free -> one-render -> paid); the second render is kept only if it is not worse on gates, readback and plan score.
 - Readback without OCR skips the number rules instead of failing them; voice-only numbers are "weak", never "mismatch".
+
+## 2026-12-29 - from VEED open-edit: record, parts, captions, cut points
+- `text_check.py` had only ever run on macOS and `footage.py finish` hid its error, so elsewhere no text was checked. A check that cannot run must say so (exit 2), never look like a pass.
+- A Remotion tab lays its first frame out late: text read in the first layout effect gave boxes at x = 0. Read until the page has its full width and two reads agree.
+- Tesseract reads foam panels and cables as words: findings from it are WARN at most. The render's own record has no such noise.
+- Test: word times put 0.4 s early on purpose; the edge measured in the sound came back to 50 ms before the voice.

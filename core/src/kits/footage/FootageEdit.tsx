@@ -11,7 +11,7 @@ import { Card, type CardId } from "../cards/Cards";
 const INTER = fInter("normal", { weights: ["600", "800"], subsets: ["latin", "latin-ext"] }).fontFamily;
 type Word = { w: string; s: number; e: number; seg?: number };
 type Overlay = { kind: "lower" | "title" | "punch" | "card" | "broll"; src?: string; fit?: "cover" | "contain"; mode?: "full" | "panel" | "split"; aspect?: number; in?: number; at: number; dur: number; text?: string; sub?: string; scale?: number; x?: number; y?: number; card?: CardId; style?: string; data?: Record<string, any>; itemTimes?: number[] };
-export type FootageProps = { video: string; words: Word[]; duration: number; fps: number; size: [number, number]; captions: "bold" | "sentence" | "none"; overlays?: Overlay[]; accent?: string };
+export type FootageProps = { video: string; words: Word[]; duration: number; fps: number; size: [number, number]; captions: "bold" | "sentence" | "none"; overlays?: Overlay[]; accent?: string; captionZones?: { from: number; to: number; y: number }[] };
 
 const clamp = (x: number, a = 0, b = 1) => Math.max(a, Math.min(b, x));
 const isVid = (s: string) => /\.(mp4|mov|webm|m4v)$/i.test(s);
@@ -48,7 +48,7 @@ export function chunk(words: Word[], mode: "bold" | "sentence") {
   return out;
 }
 
-export const FootageEdit: React.FC<FootageProps> = ({ video, words, captions, overlays = [], accent = "#ffd84a" }) => {
+export const FootageEdit: React.FC<FootageProps> = ({ video, words, captions, overlays = [], accent = "#ffd84a", captionZones = [] }) => {
   const f = useCurrentFrame(), { fps, width: W, height: H } = useVideoConfig(), t = f / fps, u = Math.min(W, H) / 1080;
   const cues = React.useMemo(() => (captions === "none" ? [] : chunk(words, captions)), [words, captions]);
   const cue = cues.find((c, i) => t >= c[0].s - 0.05 && t < (cues[i + 1] ? Math.min(cues[i + 1][0].s - 0.05, c[c.length - 1].e + 0.6) : c[c.length - 1].e + 0.6));
@@ -58,6 +58,7 @@ export const FootageEdit: React.FC<FootageProps> = ({ video, words, captions, ov
   const lower = overlays.find((o) => o.kind === "lower" && t >= o.at && t < o.at + o.dur);
   const title = overlays.find((o) => o.kind === "title" && t >= o.at && t < o.at + o.dur);
   const ar = W / H, vertical = ar < 1.2, capY = H * (ar < 0.7 ? 0.70 : ar < 0.9 ? 0.76 : ar < 1.2 ? 0.80 : 0.84);   // 9:16 clear of the platform UI, 4:5, 1:1, 16:9
+  const cueY = H * (captionZones.find((z) => t >= z.from && t < z.to)?.y ?? capY / H);      // per shot, off the faces (tools/caption_place.py)
   const broll = overlays.find((o) => o.kind === "broll" && t >= o.at && t < o.at + o.dur);
   const bIn = broll ? Math.min(ease((t - broll.at) / 0.2), 1 - ease((t - broll.at - broll.dur + 0.16) / 0.16)) : 0;
   const split = broll?.mode === "split" ? bIn : 0;
@@ -81,7 +82,7 @@ export const FootageEdit: React.FC<FootageProps> = ({ video, words, captions, ov
         </AbsoluteFill>; })()}
       {overlays.filter((o) => o.kind === "card" && t >= o.at && t < o.at + o.dur).map((o, i) => <Card key={i} card={o.card ?? "label"} style={o.style ?? "ink-editorial"} t={t} at={o.at} dur={o.dur} data={o.data ?? {}} W={W} H={H} itemTimes={o.itemTimes} />)}
       {cue && !title && (
-        <div style={{ position: "absolute", left: 0, right: 0, top: capY, display: "flex", justifyContent: "center" }}>
+        <div style={{ position: "absolute", left: 0, right: 0, top: cueY, display: "flex", justifyContent: "center" }}>
           <div style={{ background: "rgba(12,12,14,.82)", border: `${2 * u}px solid rgba(255,255,255,.35)`, borderRadius: 10 * u, padding: `${10 * u}px ${22 * u}px`, maxWidth: W * 0.84, textAlign: "center",
             fontFamily: INTER, fontWeight: 800, fontSize: (captions === "bold" ? (vertical ? 74 : 62) : 46) * u, lineHeight: 1.15, color: "#fff" }}>
             {cue.map((w, i) => { const on = t >= w.s - 0.02; const txt = captions === "bold" ? w.w.toUpperCase().replace(/[.,;:]$/, "") : w.w;

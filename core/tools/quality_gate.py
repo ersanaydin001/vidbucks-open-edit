@@ -310,6 +310,10 @@ def gate(path, a):
                 add("FAIL", "brief", f"required line missing: \"{line}\"", "regenerate the clip that carries it")
     # invented figures: every number on screen must be said, scripted, in the brief or in a facts file (facts_check.py)
     spans = R.get("burned_text")
+    if not spans:                                       # no OCR on this machine (or it found nothing): the render's own text record
+        import text_record as TR
+        rec, _why = TR.load(path, sd["w"], sd["h"], dur)
+        if rec: spans = TR.spans(rec); R["facts_text"] = "text record"
     if spans:
         src = " ".join(w for _, w in words)
         if a.script: src += " " + open(a.script, encoding="utf-8").read()

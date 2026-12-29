@@ -6,7 +6,8 @@
   python tools/footage.py tighten    <videos_dir> [--keep-gap 0.25] [--fillers] [--retakes]   # first-draft edit/edl.json
   python tools/footage.py render     <videos_dir> [--edl edit/edl.json] [--out edit/cut.mp4] [--preview] [--lufs -16]
   python tools/footage.py verify     <videos_dir> [--cut edit/cut.mp4]                         # words whole, duration, loudness
-  python tools/footage.py finish     <videos_dir> [--captions sentence|bold|none] [--out edit/final.mp4]   # captions + overlays (Remotion), sound muxed back
+  python tools/footage.py finish     <videos_dir> [--captions sentence|bold|none] [--out edit/final.mp4] [--force]   # captions + overlays (Remotion), sound muxed back
+      (kept in 4 s parts: a second finish renders only the parts whose words, overlays or picture changed; captions stay off faces)
   python tools/footage.py highlights <videos_dir> [--duration 45] [--aspect 9:16] [--count 1]   # long -> short: edit/highlights.md + edit/edl_short*.json
   (render/verify/finish take --edl / --cut to work on a short: render --edl edit/edl_short.json --out edit/short.mp4)
   python tools/footage.py broll      <videos_dir> [--cut edit/cut.mp4] [--density light|medium|heavy] [--mode auto|full|panel|split] [--era 1950s]
@@ -28,10 +29,14 @@ Layout (all outputs in <videos_dir>/edit/, sources untouched):
                             grade "auto" = a gentle per-segment correction (+-8 %, no colour shift); any other string is an ffmpeg filter
 Phone footage: rotated clips are sized by their displayed shape and HLG/PQ (HDR) sources are tonemapped to Rec.709.
   cut.mp4 + cut.json        the render and its output-timeline words (captions and overlays read cut.json)
-Rules the render enforces: every edge snaps to a word boundary (never inside a word), padded 30-200 ms but never
+Rules the render enforces: every edge snaps to a word boundary (never inside a word) and then to the pause measured in
+the sound at that word (tools/speech_probe.py; "cut_points": "words" in the EDL turns this off), padded 30-200 ms but never
 into a neighbouring word; 30 ms audio fades at every join; ONE encode for the whole cut (per-segment encodes drift
 lip sync by a frame at some joins); captions/overlays are a later layer (Remotion FootageEdit), never baked here."""
-import argparse, json, math, pathlib, re, subprocess, sys
+import argparse, hashlib, json, math, pathlib, re, subprocess, sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import caption_place as CP, speech_probe as SP
 
 VIDEO_EXT = {".mp4", ".mov", ".mkv", ".m4v", ".webm", ".avi"}
 FILLERS = {"um", "uh", "erm", "uhm", "hmm", "mm", "ah", "eh", "ee", "ıı", "şey", "yani"}
@@ -49,7 +54,7 @@ def probe(p):
     try: quarter = int(round(float(rot))) % 180 == 90
     except (TypeError, ValueError): quarter = False
     if quarter and w and h: w, h = h, w
-    return {"duration": float(j["format"]["duration"]), "w": w, "h": h, "fps": float(n) / float(d), "rotation": rot, "hdr": v.get("color_transfer") in HDR_TRANSFERS}
+    return {"duration": float(j["format"]["duration"]), "w": w, "h": h, "fps": float(n) / float(d), "rotation": rot, "hdr": v.get("color_transfer") in HDR_TRANSFERS, "audio": any(s.get("codec_type") == "audio" for s in j["streams"])}
 
 # HDR -> SDR: an HLG/PQ source only converted to 8-bit keeps its HDR look in an SDR file (washed out or blown out once a
 # player or upload re-encodes it). Tonemap to Rec.709 first. Chain from browser-use/video-use (MIT), render.py.
@@ -86,6 +91,10 @@ def cmd_transcribe(a):
         if out.exists():
             old = json.loads(out.read_text(encoding="utf-8"))
             if old.get("size") == st.st_size and old.get("mtime") == int(st.st_mtime): print("cached", src.name); continue
+        info_src = probe(src)
+        if not info_src["audio"]:
+            out.write_text(json.dumps({"source": src.name, "size": st.st_size, "mtime": int(st.st_mtime), "lang": None, **info_src, "words": []}, ensure_ascii=False), encoding="utf-8")
+            print(f"{src.name}: no sound, nothing to transcribe (usable as a silent segment)"); continue
         wav = td / f"{src.stem}.16k.wav"
         sh(["ffmpeg", "-v", "error", "-y", "-i", str(src), "-vn", "-ac", "1", "-ar", "16000", str(wav)])
         if model is None:
@@ -95,7 +104,7 @@ def cmd_transcribe(a):
                                       initial_prompt="Umm, uh, let me think, like, hmm. Okay, so, uh.")   # keeps fillers verbatim
         words = [{"w": w.word.strip(), "s": round(w.start, 3), "e": round(w.end, 3), "p": round(w.probability, 3)} for s in segs for w in s.words if w.word.strip()]
         wav.unlink(missing_ok=True)
-        out.write_text(json.dumps({"source": src.name, "size": st.st_size, "mtime": int(st.st_mtime), "lang": info.language, **probe(src), "words": words}, ensure_ascii=False), encoding="utf-8")
+        out.write_text(json.dumps({"source": src.name, "size": st.st_size, "mtime": int(st.st_mtime), "lang": info.language, **info_src, "words": words}, ensure_ascii=False), encoding="utf-8")
         print(f"transcribed {src.name}: {len(words)} words")
 
 # ------------------------------------------------------------------ phrases + packed view
@@ -122,6 +131,7 @@ def cmd_tighten(a):
     for src in sources(vd):
         T = load_tr(vd, src.stem); srcs[src.stem] = str(src.relative_to(edit_dir(vd).parent)) if src.is_relative_to(vd) else str(src)
         ph = phrases(T["words"], a.brk)
+        if not ph: print(f"{src.name}: no speech, left out of the draft; add a segment with start/end by hand to use it")
         if a.fillers:    # a filler phrase standing alone between silences goes; fillers inside a phrase stay (cutting them clips words)
             ph = [p for p in ph if not all(norm(w["w"]) in FILLERS for w in p)]
         if a.retakes:    # a phrase restarted with the same first words: keep the LAST take
@@ -320,7 +330,9 @@ def cmd_highlights(a):
     import numpy as np
     vd = pathlib.Path(a.dir); ed = edit_dir(vd); rows = []
     for src in sources(vd):
-        T = load_tr(vd, src.stem); sc = bin_scores(src); cuts = picture_cuts(src); ph = phrases(T["words"], a.brk)
+        T = load_tr(vd, src.stem)
+        if not T["words"]: continue
+        sc = bin_scores(src); cuts = picture_cuts(src); ph = phrases(T["words"], a.brk)
         mean = lambda s0, e0: float(sc[int(s0 / 0.5):max(int(s0 / 0.5) + 1, int(e0 / 0.5))].mean()) if int(s0 / 0.5) < len(sc) else -9
         for i in range(len(ph)):
             for j in range(i, min(len(ph), i + 5)):
@@ -465,16 +477,32 @@ def cmd_formats(a):
     print("formats:", ", ".join(str(f.name) for _, f in outs), "->", ed / "formats.jpg")
 
 # ------------------------------------------------------------------ render: snap, pad, fade, one pass
-def snap(seg, words, pad):
-    """move the edges onto word boundaries; pad without entering a neighbouring word"""
+def quiet(vd, name, src):
+    """the pauses (>= 50 ms) measured in a source's sound, cached with the size and time of the file"""
+    p = edit_dir(vd) / "pauses" / f"{name}.json"; st = src.stat(); sig = [st.st_size, int(st.st_mtime)]
+    if p.exists() and (old := json.loads(p.read_text(encoding="utf-8")))["sig"] == sig: return old["gaps"]
+    r = SP.probe_file(src, 0.05); p.parent.mkdir(exist_ok=True); p.write_text(json.dumps({"sig": sig, "gaps": r["gaps"]}), encoding="utf-8"); return r["gaps"]
+
+def snap(seg, words, pad, gaps=None, dur=None):
+    """move the edges onto word boundaries; pad without entering a neighbouring word. With `gaps` (pauses measured in the
+    sound) each edge then moves into the real pause at that word; an edge where the voice never stops keeps the word time"""
     s, e = seg["start"], seg["end"]
+    if not words or seg.get("silent"):                 # a clip without speech, or a part marked "silent": true: the times as written
+        e = min(e, dur) if dur else e
+        if e <= s: raise SystemExit(f"segment {seg} is empty or past the end of its source")
+        return round(s, 3), round(e, 3), [w for w in words if w["s"] >= s and w["e"] <= e]
     inside = [w for w in words if w["e"] > s + 0.02 and w["s"] < e - 0.02]
-    if not inside: raise SystemExit(f"segment {seg} contains no words")
+    if not inside: raise SystemExit(f"segment {seg} contains no words (add \"silent\": true to keep a part without speech)")
     first, last = inside[0], inside[-1]
     prev = max((w["e"] for w in words if w["e"] <= first["s"] + 1e-6 and w is not first), default=0.0)
     nxt = min((w["s"] for w in words if w["s"] >= last["e"] - 1e-6 and w is not last), default=1e9)
     a = max(first["s"] - pad[0], prev + 0.01, 0.0)
     b = min(last["e"] + pad[1], nxt - 0.01)
+    if gaps is not None:
+        a2, b2 = SP.refine(first, last, prev or None, nxt if nxt < 1e9 else None, gaps, pad)
+        seg["_voiced"] = [k for k, v in (("start", a2), ("end", b2)) if v is None]
+        a = a2 if a2 is not None else a; b = b2 if b2 is not None and b2 > a else b
+    if dur: b = min(b, dur)
     return round(a, 3), round(b, 3), inside
 
 def cmd_render(a):
@@ -485,6 +513,8 @@ def cmd_render(a):
         p = pathlib.Path(E["sources"][i]); p = p if p.is_absolute() else (ed.parent / p); inputs += ["-i", str(p)]
     base = probe(pathlib.Path(inputs[1])); fps = E.get("fps") or round(base["fps"])
     info = [probe(pathlib.Path(inputs[2 * n + 1])) for n in range(len(ids))]
+    use_audio = E.get("cut_points", "audio") == "audio"; srcs = [pathlib.Path(inputs[2 * n + 1]) for n in range(len(ids))]
+    gaps = [quiet(vd, i, srcs[n]) if use_audio and info[n]["audio"] else None for n, i in enumerate(ids)]
     can_tm = has_filter("zscale") and has_filter("tonemap")
     if any(m["hdr"] for m in info) and not can_tm: print("WARN: HDR source but this ffmpeg has no zscale/tonemap (libzimg): colours will look washed out. Install a full ffmpeg build (Windows: winget install Gyan.FFmpeg).", file=sys.stderr)
     ASPECT_SIZE = {"9:16": [1080, 1920], "1:1": [1080, 1080], "4:5": [1080, 1350], "16:9": [1920, 1080]}
@@ -493,7 +523,7 @@ def cmd_render(a):
     if a.preview: W, H = (1280, int(1280 * H / W) // 2 * 2) if W > 1280 else (W, H)
     fc, cat, out_words, t_out, plan, alt = [], [], [], 0.0, [], 0
     for k, seg in enumerate(E["segments"]):
-        words = load_tr(vd, seg["src"])["words"]; s, e, inside = snap(seg, words, pad); d = e - s; n = ids.index(seg["src"])
+        words = load_tr(vd, seg["src"])["words"]; n = ids.index(seg["src"]); s, e, inside = snap(seg, words, pad, gaps[n], info[n]["duration"]); d = e - s
         # jump-cut masking: consecutive segments of the same source alternate between full frame and a slight push-in,
         # so a cut inside one take reads as a deliberate punch instead of a jump (segment "zoom" overrides)
         jz = E.get("jump_zoom", 1.0); same = k > 0 and E["segments"][k - 1]["src"] == seg["src"]
@@ -509,12 +539,13 @@ def cmd_render(a):
         gf = auto_grade(pathlib.Path(inputs[2 * n + 1]), s, e) if g == "auto" else (g or "")
         if gf: seg["_grade"] = gf; gf = "," + gf
         fc.append(f"[{n}:v]trim=start={s}:end={e},setpts=PTS-STARTPTS,{tm}fps={fps}{rf}{zf}{gf},scale={W}:{H}:force_original_aspect_ratio=decrease,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2,setsar=1[v{k}]")
-        fc.append(f"[{n}:a]atrim=start={s}:end={e},asetpts=PTS-STARTPTS,aresample=48000,afade=t=in:st=0:d={fade},afade=t=out:st={max(0, d - fade):.3f}:d={fade}[a{k}]")
+        sound = f"[{n}:a]atrim=start={s}:end={e},asetpts=PTS-STARTPTS," if info[n]["audio"] else f"anullsrc=r=48000:cl=stereo,atrim=end={d:.3f},asetpts=PTS-STARTPTS,"
+        fc.append(f"{sound}aresample=48000,afade=t=in:st=0:d={fade},afade=t=out:st={max(0, d - fade):.3f}:d={fade}[a{k}]")
         cat.append(f"[v{k}][a{k}]")
-        for w in inside: out_words.append({"w": w["w"], "s": round(w["s"] - s + t_out, 3), "e": round(w["e"] - s + t_out, 3), "seg": k})
-        plan.append({"seg": k, "src": seg["src"], "in": s, "out": e, "at": round(t_out, 3), "beat": seg.get("beat"), **({"camera": seg["_keys"]} if "_keys" in seg else {}), **({"grade": seg["_grade"]} if "_grade" in seg else {}), **({"tonemap": True} if info[n]["hdr"] and can_tm else {})}); t_out += d
+        for w in inside: out_words.append({"w": w["w"], "s": round(max(0, w["s"] - s) + t_out, 3), "e": round(min(d, w["e"] - s) + t_out, 3), "seg": k})
+        plan.append({"seg": k, "src": seg["src"], "in": s, "out": e, "at": round(t_out, 3), "beat": seg.get("beat"), "zoom": z, "id": f"{srcs[n].stat().st_size}-{int(srcs[n].stat().st_mtime)}", **({"voiced": seg["_voiced"]} if seg.get("_voiced") else {}), **({"camera": seg["_keys"]} if "_keys" in seg else {}), **({"grade": seg["_grade"]} if "_grade" in seg else {}), **({"tonemap": True} if info[n]["hdr"] and can_tm else {})}); t_out += d
     fc.append("".join(cat) + f"concat=n={len(cat)}:v=1:a=1[v][a0]")
-    fc.append(f"[a0]loudnorm=I={a.lufs}:TP=-1.5:LRA=11[a]" if a.lufs else "[a0]anull[a]")
+    fc.append(f"[a0]loudnorm=I={a.lufs}:TP=-1.5:LRA=11[a]" if a.lufs and any(m["audio"] for m in info) else "[a0]anull[a]")
     out = pathlib.Path(a.out) if a.out else ed / ("preview.mp4" if a.preview else "cut.mp4")
     cmd = ["ffmpeg", "-v", "error", "-y", *inputs, "-filter_complex", ";".join(fc), "-map", "[v]", "-map", "[a]",
            "-c:v", "libx264", "-crf", "23" if a.preview else "17", "-preset", "veryfast" if a.preview else "medium", "-pix_fmt", "yuv420p",
@@ -523,6 +554,8 @@ def cmd_render(a):
     meta = {"video": out.name, "duration": round(t_out, 3), "fps": fps, "size": [W, H], "segments": plan, "words": out_words}
     out.with_suffix(".json").write_text(json.dumps(meta, indent=1, ensure_ascii=False), encoding="utf-8")
     print(f"{out}  {t_out:.2f}s, {len(plan)} segments, {len(out_words)} words (output-timeline words in {out.with_suffix('.json').name})")
+    voiced = [(p["seg"], k, p["in"] if k == "start" else p["out"]) for p in plan for k in p.get("voiced", [])]
+    if voiced: print("LISTEN: the voice does not pause at " + ", ".join(f"segment {i} {k} ({t:.2f} s)" for i, k, t in voiced[:12]) + (f" and {len(voiced) - 12} more" if len(voiced) > 12 else "") + ": the word time was used, the cut may be audible")
 
 # ------------------------------------------------------------------ verify: every word whole, duration, loudness, sheets
 def cmd_verify(a):
@@ -560,6 +593,34 @@ def cmd_verify(a):
     return 1 if near else 0
 
 # ------------------------------------------------------------------ finish: captions + overlays over the cut, sound muxed back
+def caption_places(cut, meta, overlays, mode):
+    """a caption height per shot that keeps off the faces (tools/caption_place.py)"""
+    if mode == "none": return []
+    try: import cv2  # noqa: F401
+    except ImportError: print("captions NOT checked against faces: pip install opencv-python"); return []
+    if not (pathlib.Path(__file__).resolve().parents[1] / "models/yunet/face_detection_yunet_2023mar.onnx").exists():
+        print("captions NOT checked against faces: python tools/get_models.py"); return []
+    W, H = meta["size"]; fps = 4; fr = gray_frames(cut, fps, 640); fh, fw = fr.shape[1:3]
+    samples = [(i / fps, [(b[0] / fw, b[1] / fh, (b[0] + b[2]) / fw, (b[1] + b[3]) / fh) for b in (f[5] for f in faces(im))]) for i, im in enumerate(fr)]
+    edges = sorted({0.0, meta["duration"], *(s["at"] for s in meta["segments"])}); edges += [c for c in picture_cuts(cut) if all(abs(c - e) > 0.4 for e in edges)]; edges.sort()
+    zones = CP.place(list(zip(edges, edges[1:])), samples, meta["words"], overlays, mode, W, H)
+    moved = [z for z in zones if z["why"] == "moved off a face"]; bad = [z for z in zones if z["why"].startswith("no clear")]
+    print(f"captions: {len(zones)} shots, {len(moved)} moved off a face" + (", LOOK at " + ", ".join(f"{z['from']:.1f}-{z['to']:.1f} s" for z in bad) + " (no clear place)" if bad else ""))
+    return zones
+
+def part_keys(cut, meta, overlays, zones, mode, public):
+    """what each stretch of the finished film shows, so render_parts.mjs re-renders only the stretches that changed"""
+    h = lambda x: hashlib.sha1(json.dumps(x, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+    keys = [{"from": 0, "to": meta["duration"] + 1, "key": h([mode, meta["size"], meta["fps"]])}]
+    if any("id" not in s for s in meta["segments"]): keys[0]["key"] += hashlib.sha1(cut.read_bytes()).hexdigest()       # a cut.json from an older version: any new cut renders everything
+    for s in meta["segments"]:
+        words = [{k: v for k, v in w.items() if k != "seg"} for w in meta["words"] if w.get("seg") == s["seg"]]
+        keys.append({"from": s["at"] - 0.7, "to": s["at"] + s["out"] - s["in"] + 0.7, "key": h([{k: v for k, v in s.items() if k not in ("seg", "beat", "voiced")}, words])})
+    for o in overlays:
+        f = public / o["src"] if o.get("src") else None
+        keys.append({"from": o["at"] - 0.1, "to": o["at"] + o["dur"] + 0.1, "key": h([o, [f.stat().st_size, int(f.stat().st_mtime)] if f and f.exists() else None])})
+    return keys + [{"from": z["from"], "to": z["to"], "key": h([z["y"], z["from"], z["to"]])} for z in zones]
+
 def cmd_finish(a):
     import shutil
     vd = pathlib.Path(a.dir); ed = edit_dir(vd); cut = pathlib.Path(a.cut) if a.cut else ed / "cut.mp4"; meta = json.loads(cut.with_suffix(".json").read_text(encoding="utf-8"))
@@ -610,10 +671,12 @@ def cmd_finish(a):
             for e2 in BM.snap(B, ev):
                 if e2["on"]: ov[e2["id"]]["at"] = e2["t"]; ov[e2["id"]]["snapped"] = e2["on"]
         print(f"music {mp.name}: {B['bpm']} BPM [{B['confidence'].split(' ')[0]}], {sum(1 for o in ov if o.get('snapped'))}/{len(ov)} overlays on the beat")
-    props = {"video": f"edits/{name}/cut.mp4", "words": meta["words"], "duration": meta["duration"], "fps": meta["fps"], "size": meta["size"], "captions": a.captions, "overlays": ov}
+    zones = caption_places(cut, meta, ov, a.captions)
+    props = {"video": f"edits/{name}/cut.mp4", "captionZones": [{k: z[k] for k in ("from", "to", "y")} for z in zones], "words": meta["words"], "duration": meta["duration"], "fps": meta["fps"], "size": meta["size"], "captions": a.captions, "overlays": ov}
     pp = ed / "finish.props.json"; pp.write_text(json.dumps(props, ensure_ascii=False), encoding="utf-8")
-    silent = ed / "finish.silent.mp4"; out = pathlib.Path(a.out) if a.out else ed / ("final.mp4" if cut.stem == "cut" else f"{cut.stem}_final.mp4")
-    subprocess.run(["npx", "remotion", "render", "src/index.ts", "FootageEdit", str(silent.resolve()), f"--props={pp.resolve()}", "--codec", "h264", "--crf", "17", "--concurrency=4", "--log", "error"], cwd=core, check=True)
+    kp = ed / "finish.keys.json"; kp.write_text(json.dumps(part_keys(cut, meta, ov, zones, a.captions, core / "public")), encoding="utf-8")
+    silent = ed / f"finish.{cut.stem}.mp4"; out = pathlib.Path(a.out) if a.out else ed / ("final.mp4" if cut.stem == "cut" else f"{cut.stem}_final.mp4")
+    subprocess.run(["node", "tools/render_parts.mjs", "FootageEdit", str(silent.resolve()), "--props", str(pp.resolve()), "--keys", str(kp.resolve()), "--muted"] + (["--force"] if a.force else []), cwd=core, check=True)
     audio = cut
     if M:
         voice = ed / "finish.voice.wav"; mus = ed / "finish.music.wav"; mixed = ed / "finish.mix.m4a"
@@ -622,9 +685,12 @@ def cmd_finish(a):
         sh([sys.executable, str(pathlib.Path(__file__).with_name("mix_film.py")), "--voice", str(voice), "--music", str(mus), "--out", str(mixed), "--lufs", "-16", "--music-db", str(M.get("music_db", -14))])
         audio = mixed
     sh(["ffmpeg", "-v", "error", "-y", "-i", str(silent), "-i", str(audio), "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac" if M else "copy", "-b:a", "192k", "-shortest", "-movflags", "+faststart", str(out)])
+    import text_record as TR
+    if TR.path_for(silent).exists(): shutil.move(str(TR.path_for(silent)), str(TR.path_for(out)))       # the record belongs to the finished file
     silent.unlink(missing_ok=True); print(f"{out}  ({meta['duration']:.2f}s, captions {a.captions}, {len(ov)} overlays)")
     tc = subprocess.run([sys.executable, str(pathlib.Path(__file__).with_name("text_check.py")), str(out), "--every", "0.5"], capture_output=True, text=True)
     print("\n".join(tc.stdout.strip().splitlines()[:12]))
+    if tc.returncode not in (0, 1): print("TEXT NOT CHECKED: " + ((tc.stderr or tc.stdout).strip().splitlines() or ["text_check.py failed"])[-1])
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); sp = ap.add_subparsers(dest="cmd", required=True)
@@ -634,7 +700,7 @@ def main():
         if n == "render": p.add_argument("--edl"); p.add_argument("--out"); p.add_argument("--preview", action="store_true"); p.add_argument("--lufs", type=float, default=-16.0); p.add_argument("--aspect")
         if n == "formats": p.add_argument("--aspects", default="9:16,1:1,4:5,16:9"); p.add_argument("--edl"); p.add_argument("--captions", default="sentence", choices=["sentence", "bold", "none"]); p.add_argument("--times")
         if n == "verify": p.add_argument("--cut")
-        if n == "finish": p.add_argument("--captions", default="sentence", choices=["sentence", "bold", "none"]); p.add_argument("--out"); p.add_argument("--edl"); p.add_argument("--cut")
+        if n == "finish": p.add_argument("--force", action="store_true", help="render every part again"); p.add_argument("--captions", default="sentence", choices=["sentence", "bold", "none"]); p.add_argument("--out"); p.add_argument("--edl"); p.add_argument("--cut")
         if n == "broll":
             p.add_argument("--cut"); p.add_argument("--density", default="medium", choices=["light", "medium", "heavy"]); p.add_argument("--mode", default="auto", choices=["auto", "full", "panel", "split"])
             p.add_argument("--era", default=""); p.add_argument("--type", default="image", choices=["image", "video"])

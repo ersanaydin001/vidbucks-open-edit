@@ -1,6 +1,7 @@
 // Registry of the templates: one demo composition each. Copy a demo config (demos.ts), change the content, add a line here.
 import React from "react";
-import { Composition } from "remotion";
+import { Composition as RawComposition } from "remotion";
+import { withTextRecord } from "../TextRecord";
 import { IconStory } from "./IconStory";
 import { ObjectStory } from "./ObjectStory";
 import { KineticType, kineticDuration } from "./KineticType";
@@ -53,6 +54,13 @@ import { BunkerDemo, BUNKER_DURATION } from "../kits/bunker/BunkerDemo";
 import { NewsFilm, newsLength } from "../kits/news/NewsFilm";
 import { NSA_CFG } from "../kits/news/nsa_cfg";
 
+// every composition can record its on-screen text (tools/render_parts.mjs); wrapped once per component so React keeps its identity
+const recorded = new Map<React.FC<any>, React.FC<any>>();
+const Composition: React.FC<any> = ({ component, ...rest }) => {
+  if (!recorded.has(component)) recorded.set(component, withTextRecord(component));
+  return <RawComposition {...rest} component={recorded.get(component)!} />;
+};
+
 export const TemplateCompositions: React.FC = () => (
   <>
     <Composition id="Tpl-IconStory" component={IconStory as React.FC<any>} defaultProps={{ cfg: iconStoryDemo }} width={iconStoryDemo.width} height={iconStoryDemo.height} fps={iconStoryDemo.fps} durationInFrames={Math.round(iconStoryDemo.durationSec * iconStoryDemo.fps)} />
@@ -92,7 +100,7 @@ export const TemplateCompositions: React.FC = () => (
     <Composition id="CardGallery" component={CardGallery as React.FC<any>} width={1920} height={2920} fps={30} durationInFrames={1} defaultProps={{}} />
     <Composition id="FootageEdit" component={FootageEdit as React.FC<any>} width={1920} height={1080} fps={30} durationInFrames={30}
       defaultProps={{ video: "edits/sample/cut.mp4", words: [], duration: 1, fps: 30, size: [1920, 1080], captions: "sentence", overlays: [] } as FootageProps}
-      calculateMetadata={({ props }) => { const p = props as unknown as FootageProps; return { durationInFrames: Math.max(1, Math.round(p.duration * p.fps)), fps: p.fps, width: p.size[0], height: p.size[1] }; }} />
+      calculateMetadata={({ props }: { props: any }) => { const p = props as FootageProps; return { durationInFrames: Math.max(1, Math.round(p.duration * p.fps)), fps: p.fps, width: p.size[0], height: p.size[1] }; }} />
     <Composition id="NSA-News" component={NewsFilm as React.FC<any>} width={1920} height={1080} fps={30} durationInFrames={newsLength(NSA_CFG)} defaultProps={{ cfg: NSA_CFG }} />
     <Composition id="Bunker-demo" component={BunkerDemo} width={1920} height={1080} fps={30} durationInFrames={Math.round(BUNKER_DURATION * 30)} />
     <Composition id="Gym-tech" component={GymTech} width={1080} height={1920} fps={30} durationInFrames={Math.round(TECH_DURATION * 30)} />

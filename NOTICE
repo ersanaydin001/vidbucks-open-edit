@@ -32,7 +32,9 @@ CODE ADAPTED FROM OTHER OPEN-SOURCE PROJECTS (each file names its source in its 
 - core/tools/color_match.py: method after JuneYaooo/capsule-cinema scripts/remake_color_match.py (Apache-2.0), reimplemented.
 - core/tools/footage.py (HDR tonemap chain, bounded auto-grade rules): after browser-use/video-use helpers/render.py and
   helpers/grade.py. Copyright (c) 2026 Browser Use, MIT License.
-- Ideas only, no code: facts_check.py (VEED open-edit verify/numbers.ts, Apache-2.0), motion_check.py (anything2explainer,
+- core/tools/speech_probe.py and core/src/TextRecord.tsx: method after VEED open-edit cli/src/commands/speech-probe.ts and
+  cli/src/render/text-sampler.ts, rewritten in Python and for Remotion. Copyright 2026 VEED LIMITED, Apache License 2.0.
+- Ideas only, no code: core/tools/render_parts.mjs and caption_place.py (VEED open-edit, Apache-2.0), facts_check.py (VEED open-edit verify/numbers.ts, Apache-2.0), motion_check.py (anything2explainer,
   agent-video-toolkit), slide_check.py (bang-motion, MIT; openmotion, Apache-2.0), scripts/doc_check.py (OpenMontage).
 
 THIRD-PARTY MEDIA

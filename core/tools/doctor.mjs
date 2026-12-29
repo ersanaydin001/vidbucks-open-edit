@@ -70,6 +70,8 @@ add("py:numpy+soundfile+PIL", "required", mod("numpy") && mod("soundfile") && mo
 add("py:faster_whisper", "required", mod("faster_whisper"), "Whisper word timestamps (captions, voice-over timing)", 'pip install faster-whisper "av<16"');
 
 /* ---- recommended ---- */
+add("py:cv2", "recommended", mod("cv2"), "OpenCV (reframing on the speaker, captions kept off faces)", "pip install opencv-python");
+add("model:yunet", "recommended", fs.existsSync(path.join(root, "models/yunet/face_detection_yunet_2023mar.onnx")), "YuNet face model, 230 KB, MIT (without it: framing on motion, captions at a fixed height)", "python core/tools/get_models.py");
 const ytdlp = run("yt-dlp", ["--version"]);
 add("yt-dlp", "recommended", ytdlp.status === 0, ytdlp.status === 0 ? `yt-dlp ${ytdlp.stdout.trim()}` : "not found - needed to download and analyse reference links (YouTube, X, Instagram, TikTok...)", "pip install yt-dlp   (or brew install yt-dlp / winget install yt-dlp)");
 { const envTxt = fs.existsSync(path.join(root, ".env")) ? fs.readFileSync(path.join(root, ".env"), "utf8") : "";
