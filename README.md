@@ -162,6 +162,7 @@ Details, limits and what was tested: [docs/integrations.md](docs/integrations.md
 | `vidbucks-style-library` | Films in one or many of 115 catalogued styles: a style director reads the topic and every line and decides how many styles the film needs and which one each segment gets; kits BoardFilm, TypeCards, LayerScene, Swiss, media, whiteboard and countdown render them in one timeline | "a neon-sign film about…", "cork-board documentary", "in the ukiyo-e style" |
 | `vidbucks-historical-pov` | Historical / character POV vlogs with AI video models: measured format, script engine, character lock, prompt blocks, Flow costs and failure rules | "a sultan's vlog", "like the Tudor channel" |
 | `vidbucks-qa-revise` | Words check, quality gate, the jury and the revision protocol | before delivery, feedback on a built video |
+| `vidbucks-video-review` | Scans every finished film by itself before delivery: every shot on sheets, repeats, long / frozen / black stretches, loudness, story; fixes clear faults once, proposes the rest | runs by itself; "analyse my video", "compare v1 and v2" |
 | `vidbucks-metrics` | Reads YouTube Studio numbers and recommends ONE action | "why is it not growing" |
 
 Agent personas: [`reference-analyst`](agents/reference-analyst.md), [`fidelity-reviewer`](agents/fidelity-reviewer.md). Checklists: [`references/`](references).

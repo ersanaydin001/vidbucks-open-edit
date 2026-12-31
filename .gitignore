@@ -29,6 +29,7 @@ core/videos/**/*.zip
 core/videos/**/raw/
 core/videos/**/frames/
 core/videos/**/*.qa/
+*.review/
 core/videos/**/rea/
 # flow-bridge: personal config, run state, test helpers, briefs (only the example is shared)
 flow-bridge/config.yaml

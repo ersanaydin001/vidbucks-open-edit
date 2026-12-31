@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased - Final review of every film
+- `tools/video_review.py` + skill `vidbucks-video-review`: every finished film is scanned before delivery without being asked: every shot on
+  sheets, repeated footage, long, frozen and black stretches, loudness, the spoken text with times; clear faults are fixed once, the rest is proposed.
+
 ## Unreleased - Ideas from VEED open-edit
 - `tools/render_parts.mjs`: films are kept in 4 s parts, a change renders only the parts it touches; `--from/--to` patches. `footage.py finish` uses it.
 - `src/TextRecord.tsx` + `tools/text_record.py`: the render records its own on-screen text; `text_check.py` reads that before any OCR and

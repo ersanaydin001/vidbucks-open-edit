@@ -11,6 +11,7 @@ description: Quality gates for a built video and the revision protocol - words c
 - **Exact defects** (inside `quality_gate.py`, or alone: `python tools/defects.py <video>`): more than 3 flashes a second over a quarter of the frame (WCAG 2.3.1 - a seizure risk; a strobe the user asks for is kept under the limit), clipped / flat-topped audio, audio dropouts.
 - **The user's taste rules** (`knowledge/taste.json`, plus a video's own `taste.json` via `--taste`): measured ones become findings tagged `taste:<id>`; the rest are listed under "A human must still check" and are looked at on every draft. `python tools/taste.py list` shows them.
 - **Cut chain** (when the plan has one): `python tools/cut_chain.py check chain.json` on paper, `verify chain.json <render>` after the render (where the eye really is around each cut).
+- **The finished film (always, last):** skill `vidbucks-video-review`. The gates measure; the review looks at every shot and reads the story.
 - **Trust the analysers only after** `python tools/analysis_selftest.py` passes (12/12) on this machine and after any analyser change.
 0. On a fresh PC first `node tools/smoke.mjs` (render pipeline works without a TTS engine).
 1. `npx tsc --noEmit` clean · `python tools/blank_start.py <name>` reports 0 blank starts · `python tools/check_anchors.py <name>` clean (scene count = paragraph count; anchor words spoken).
